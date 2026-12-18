@@ -1,0 +1,47 @@
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/moe.py b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+index 629bfe1..62414cd 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/moe.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/moe.py
+@@ -262,7 +262,11 @@ class ClampedReLU2RoutedExperts(RoutedExperts):
+             quant_config is not None
+             and moe_config.moe_backend == "auto"
+             and current_platform.is_cuda()
+-            and current_platform.is_device_capability(90)
++            and (
++                current_platform.is_device_capability(90)
++                # GB10 / RTX 50 (sm_12x) have no tcgen05; Humming has block-scaled mma.sync kernels for them.
++                or current_platform.is_device_capability_family(120)
++            )
+         ):
+             moe_config.moe_backend = "humming"
+         if (
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+index e4a370f..e5a1d5a 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/mxfp4_routed_experts.py
+@@ -499,7 +499,10 @@ class MistralModelOptMxfp4Mxfp8RoutedExpertsConfig(ModelOptMxFp8Config):
+         self, layer: torch.nn.Module, prefix: str
+     ) -> QuantizeMethodBase | None:
+         if isinstance(layer, RoutedExperts) and not self.is_layer_excluded(prefix):
+-            if current_platform.is_device_capability(90):
++            # sm_12x cannot run the tcgen05-only CuTe-DSL W4A8 method: take the Hopper route.
++            if current_platform.is_device_capability(
++                90
++            ) or current_platform.is_device_capability_family(120):
+                 if self.packed_routed_experts:
+                     return Mxfp4MoEMethod(moe=layer.moe_config)
+                 return MistralHopperOnlineMxfp4MoEMethod(moe=layer.moe_config)
+diff --git a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+index e545bc6..816c541 100644
+--- a/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
++++ b/vllm/models/mistral/mistral_large5/nvidia/sparse_mqa.py
+@@ -225,7 +225,8 @@ class MistralSparseMQABackend(AttentionBackend):
+ 
+     @classmethod
+     def supports_compute_capability(cls, capability: DeviceCapability) -> bool:
+-        return capability.major in (9, 10)
++        # sm_12x runs the Triton kernels, as Hopper does.
++        return capability.major in (9, 10, 12)
+ 
+     @classmethod
+     def is_sparse(cls) -> bool:
